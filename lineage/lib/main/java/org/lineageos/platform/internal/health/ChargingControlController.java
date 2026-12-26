@@ -21,9 +21,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Binder;
 import android.os.Handler;
 import android.os.RemoteException;
 import android.os.ServiceManager;
+import android.provider.Settings;
 import android.text.format.DateUtils;
 import android.util.Log;
 
@@ -82,6 +84,8 @@ public class ChargingControlController extends LineageHealthFeature {
             LineageSettings.System.CHARGING_CONTROL_HEAT_PAUSE);
 
     // Internal state
+    private static final String BYPASS_CHARGING_ACTIVE_SETTING = "lineage_bypass_charging_active";
+    private Boolean mLastPublishedBypassActive;
     private float mBatteryPct;
     private boolean mIsPowerConnected;
     private boolean mIsPlugged;
@@ -297,6 +301,7 @@ public class ChargingControlController extends LineageHealthFeature {
             mBypassReasons = reasons;
             if (reasons == 0) {
                 mBypassLevel = NO_HOLD;
+                updateBypassActiveState();
             }
         }
 
@@ -357,6 +362,24 @@ public class ChargingControlController extends LineageHealthFeature {
         Log.i(TAG, "mIsPowerConnected: " + mIsPowerConnected + ", mBatteryPct: " + mBatteryPct);
     }
 
+
+    private void updateBypassActiveState() {
+        boolean active = mIsPlugged && mBypassLevel != NO_HOLD;
+        if (mLastPublishedBypassActive != null && mLastPublishedBypassActive == active) {
+            return;
+        }
+        mLastPublishedBypassActive = active;
+        final long ident = Binder.clearCallingIdentity();
+        try {
+            Settings.Global.putInt(mContentResolver, BYPASS_CHARGING_ACTIVE_SETTING,
+                    active ? 1 : 0);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to publish bypass active state=" + active, e);
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
     private void onUnplugged() {
         // Cancelling once only applies to the charger that was connected
         mIsControlCancelledOnce = false;
@@ -370,6 +393,7 @@ public class ChargingControlController extends LineageHealthFeature {
             mBypassReasons &= ~BYPASS_USER;
         }
         Log.i(TAG, "Charger unplugged, bypass charging is off");
+        updateBypassActiveState();
         mHandler.post(this::handleSettingChange);
     }
 
@@ -396,6 +420,7 @@ public class ChargingControlController extends LineageHealthFeature {
             mHeatLevel = NO_HOLD;
             Log.i(TAG, "Battery has cooled down");
         }
+        updateBypassActiveState();
     }
 
     /** The lowest level that bypass charging or the heat pause wants to stay at. */
